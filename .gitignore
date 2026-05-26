@@ -1,0 +1,16 @@
+# Environment — never commit real credentials
+.env
+
+# Build outputs
+algobot
+bot
+*.exe
+
+# Logs
+*.log
+
+# Vendor
+vendor/
+
+# Go test cache
+.testcache/

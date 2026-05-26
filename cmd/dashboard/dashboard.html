@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ATLAS ALGOBOT — Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" crossorigin="anonymous"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#0a0e1a;--bg-card:#111827;--border:#1e2d45;
+  --text:#c8d6e5;--dim:#6b7fa3;
+  --green:#00e676;--red:#ff4444;
+  --blue:#2196f3;--orange:#ff9800;--accent:#00b4d8;
+}
+body{background:var(--bg);color:var(--text);font-family:'JetBrains Mono',monospace;font-size:13px;line-height:1.4;min-height:100vh}
+
+/* ── Header ── */
+header{background:#0d1424;border-bottom:1px solid var(--border);padding:12px 24px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:100}
+.logo{font-size:17px;font-weight:700;color:var(--accent);letter-spacing:2px;margin-right:16px}
+.header-left{display:flex;align-items:center;gap:16px}
+.live{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--dim)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--green);animation:pulse 2s infinite}
+.dot.stale{background:var(--dim);animation:none}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+.header-right{display:flex;align-items:center;gap:24px;color:var(--dim);font-size:12px}
+.total-pnl{font-size:20px;font-weight:700}
+.pos{color:var(--green)}.neg{color:var(--red)}
+
+/* ── Layout ── */
+main{padding:20px 24px;max-width:1600px;margin:0 auto}
+.row{margin-bottom:20px}
+.section-label{font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:1px;margin-bottom:10px}
+
+/* ── Cards ── */
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:14px}
+.card{background:var(--bg-card);border:1px solid var(--border);border-radius:8px;padding:16px}
+.card-label{font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:.8px;margin-bottom:6px}
+.card-value{font-size:21px;font-weight:600}
+.card-sub{font-size:11px;color:var(--dim);margin-top:4px}
+
+/* ── Chart ── */
+.chart-card{background:var(--bg-card);border:1px solid var(--border);border-radius:8px;padding:18px}
+.chart-title{font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:.8px;margin-bottom:14px}
+.chart-wrap{height:230px;position:relative}
+
+/* ── Tables ── */
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.tbl-card{background:var(--bg-card);border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.tbl-hdr{padding:10px 14px;border-bottom:1px solid var(--border);font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:.8px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th{padding:7px 12px;text-align:left;color:var(--dim);font-weight:500;font-size:10px;text-transform:uppercase;letter-spacing:.4px;border-bottom:1px solid var(--border);white-space:nowrap}
+td{padding:6px 12px;border-bottom:1px solid #151e30;white-space:nowrap}
+tr:last-child td{border-bottom:none}
+tr.buy{background:rgba(33,150,243,.04)}
+tr.sell{background:rgba(255,152,0,.04)}
+.side-buy{color:var(--blue);font-weight:600}
+.side-sell{color:var(--orange);font-weight:600}
+
+/* ── Symbol cards ── */
+.sym-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:12px}
+.sym-card{background:var(--bg-card);border:1px solid var(--border);border-radius:8px;padding:14px}
+.sym-name{font-size:14px;font-weight:700;color:var(--accent);margin-bottom:6px}
+.sym-price{font-size:18px;font-weight:600;margin-bottom:3px}
+.sym-spread{font-size:10px;color:var(--dim);margin-bottom:8px}
+.sym-stats{display:grid;grid-template-columns:1fr 1fr;gap:3px 8px;font-size:11px}
+.sym-stat-lbl{color:var(--dim)}
+
+/* ── Footer ── */
+footer{padding:14px 24px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;color:var(--dim);font-size:11px;max-width:1600px;margin:0 auto}
+.footer-left{display:flex;align-items:center;gap:14px}
+.export-btn{background:var(--bg-card);border:1px solid var(--border);color:var(--text);padding:5px 12px;border-radius:4px;font-family:'JetBrains Mono',monospace;font-size:12px;cursor:pointer;text-decoration:none}
+.export-btn:hover{border-color:var(--accent);color:var(--accent)}
+.empty{padding:28px;text-align:center;color:var(--dim);font-size:12px}
+
+@media(max-width:900px){.two-col{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="header-left">
+    <span class="logo">ATLAS ALGOBOT</span>
+    <div class="live">
+      <div class="dot" id="live-dot"></div>
+      <span id="live-status">LIVE</span>
+    </div>
+  </div>
+  <div class="header-right">
+    <span id="utc-clock"></span>
+    <span class="total-pnl" id="header-pnl">—</span>
+  </div>
+</header>
+
+<main>
+
+  <!-- Row 1 — Summary cards -->
+  <div class="row">
+    <div class="cards">
+      <div class="card">
+        <div class="card-label">Total P&amp;L</div>
+        <div class="card-value" id="s-pnl">—</div>
+        <div class="card-sub" id="s-pnl-sub">0 closed trades</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Win Rate</div>
+        <div class="card-value" id="s-wr">—</div>
+        <div class="card-sub" id="s-wr-sub">0 closed</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Total Trades</div>
+        <div class="card-value" id="s-total">—</div>
+        <div class="card-sub" id="s-total-sub">0 open / 0 closed</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Best Trade</div>
+        <div class="card-value pos" id="s-best">—</div>
+        <div class="card-sub">single closed P&amp;L</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Worst Trade</div>
+        <div class="card-value neg" id="s-worst">—</div>
+        <div class="card-sub">single closed P&amp;L</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Top Symbol / Strategy</div>
+        <div class="card-value" id="s-sym" style="font-size:15px">—</div>
+        <div class="card-sub" id="s-strat">—</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Row 2 — P&L chart -->
+  <div class="row">
+    <div class="chart-card">
+      <div class="chart-title">Cumulative P&amp;L</div>
+      <div class="chart-wrap">
+        <canvas id="pnl-chart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- Row 3 — Trades + Strategy -->
+  <div class="row two-col">
+    <div class="tbl-card">
+      <div class="tbl-hdr">Recent Trades</div>
+      <div id="trades-wrap"><div class="empty">No trades yet</div></div>
+    </div>
+    <div class="tbl-card">
+      <div class="tbl-hdr">Strategy Breakdown</div>
+      <div id="strat-wrap"><div class="empty">No data yet</div></div>
+    </div>
+  </div>
+
+  <!-- Row 4 — Symbols -->
+  <div class="row">
+    <div class="section-label">Symbols</div>
+    <div class="sym-grid" id="sym-grid"><div class="empty">No data yet</div></div>
+  </div>
+
+</main>
+
+<footer>
+  <div class="footer-left">
+    <a class="export-btn" href="/api/export" download="trades.csv">↓ Export CSV</a>
+    <span>Auto-refreshing every 10s</span>
+  </div>
+  <span id="last-updated">—</span>
+</footer>
+
+<script>
+let chart = null;
+
+// ── Formatters ────────────────────────────────────────────────────────────────
+function fmtPnl(n){
+  if(n==null)return'—';
+  const s=n<0?'-':'+', a=Math.abs(n);
+  if(a>=1000) return s+'$'+(a.toFixed(2)).replace(/\B(?=(\d{3})+(?!\d))/g,',');
+  return s+'$'+a.toFixed(2);
+}
+function pct(n){return n==null?'—':(n*100).toFixed(1)+'%'}
+function cls(n){return n>=0?'pos':'neg'}
+
+// ── UTC clock ─────────────────────────────────────────────────────────────────
+function tick(){
+  document.getElementById('utc-clock').textContent =
+    new Date().toISOString().replace('T',' ').slice(0,19)+' UTC';
+}
+setInterval(tick,1000); tick();
+
+// ── Chart init ────────────────────────────────────────────────────────────────
+function initChart(){
+  const ctx = document.getElementById('pnl-chart').getContext('2d');
+  chart = new Chart(ctx,{
+    type:'line',
+    data:{labels:[],datasets:[{
+      label:'P&L', data:[],
+      borderColor:'#00e676', borderWidth:2,
+      pointRadius:0, tension:0.3, fill:true,
+      backgroundColor: ctx2 => {
+        const {ctx:c,chartArea:ca} = ctx2.chart;
+        if(!ca) return 'rgba(0,230,118,.05)';
+        const g = c.createLinearGradient(0,ca.top,0,ca.bottom);
+        g.addColorStop(0,'rgba(0,230,118,.15)');
+        g.addColorStop(1,'rgba(0,230,118,.01)');
+        return g;
+      }
+    }]},
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      interaction:{intersect:false,mode:'index'},
+      plugins:{
+        legend:{display:false},
+        tooltip:{
+          backgroundColor:'#111827',borderColor:'#1e2d45',borderWidth:1,
+          titleColor:'#6b7fa3',bodyColor:'#c8d6e5',
+          callbacks:{label:c=>fmtPnl(c.raw)}
+        }
+      },
+      scales:{
+        x:{
+          grid:{color:'#151e30'},
+          ticks:{color:'#6b7fa3',font:{family:'JetBrains Mono',size:10},maxTicksLimit:8,maxRotation:0}
+        },
+        y:{
+          grid:{color:'#151e30'},
+          ticks:{color:'#6b7fa3',font:{family:'JetBrains Mono',size:10},callback:v=>fmtPnl(v)}
+        }
+      }
+    }
+  });
+}
+
+// ── Refresh ───────────────────────────────────────────────────────────────────
+async function refresh(){
+  try {
+    const [stats,trades,pnl,strat,syms] = await Promise.all([
+      fetch('/api/stats').then(r=>r.json()),
+      fetch('/api/trades').then(r=>r.json()),
+      fetch('/api/pnl').then(r=>r.json()),
+      fetch('/api/strategy').then(r=>r.json()),
+      fetch('/api/symbols').then(r=>r.json()),
+    ]);
+    renderStats(stats);
+    renderTrades(trades);
+    renderPnL(pnl);
+    renderStrategy(strat);
+    renderSymbols(syms);
+    document.getElementById('last-updated').textContent =
+      'Updated: '+new Date().toISOString().replace('T',' ').slice(0,19)+' UTC';
+  } catch(e){ console.error('refresh error',e); }
+}
+
+function renderStats(s){
+  if(!s)return;
+  const p=document.getElementById('s-pnl');
+  p.textContent=fmtPnl(s.TotalPnL); p.className='card-value '+cls(s.TotalPnL);
+  const h=document.getElementById('header-pnl');
+  h.textContent=fmtPnl(s.TotalPnL); h.className='total-pnl '+cls(s.TotalPnL);
+  document.getElementById('s-pnl-sub').textContent=s.ClosedTrades+' closed trades';
+  document.getElementById('s-wr').textContent=pct(s.WinRate);
+  document.getElementById('s-wr-sub').textContent=s.ClosedTrades+' closed';
+  document.getElementById('s-total').textContent=s.TotalTrades;
+  document.getElementById('s-total-sub').textContent=(s.TotalTrades-s.ClosedTrades)+' open / '+s.ClosedTrades+' closed';
+  document.getElementById('s-best').textContent=fmtPnl(s.BestTrade);
+  document.getElementById('s-worst').textContent=fmtPnl(s.WorstTrade);
+  document.getElementById('s-sym').textContent=s.MostActiveSymbol||'—';
+  document.getElementById('s-strat').textContent=s.MostActiveStrategy?'via '+s.MostActiveStrategy:'—';
+  if(s.LastUpdated){
+    const age=(Date.now()-new Date(s.LastUpdated).getTime())/1000;
+    const dot=document.getElementById('live-dot');
+    const st=document.getElementById('live-status');
+    if(age<60){dot.className='dot';st.textContent='LIVE';}
+    else{dot.className='dot stale';st.textContent='STALE '+Math.floor(age/60)+'m ago';}
+  }
+}
+
+function renderTrades(trades){
+  const w=document.getElementById('trades-wrap');
+  if(!trades||!trades.length){w.innerHTML='<div class="empty">No trades yet</div>';return;}
+  let h='<table><thead><tr><th>Time</th><th>Symbol</th><th>Strategy</th><th>Side</th><th>Qty</th><th>Price</th></tr></thead><tbody>';
+  for(const t of trades){
+    const rc=t.Side==='BUY'?'buy':'sell';
+    const sc=t.Side==='BUY'?'side-buy':'side-sell';
+    const ts=t.CreatedAt?(t.CreatedAt.replace('T',' ').slice(0,19)):'—';
+    h+=`<tr class="${rc}"><td>${ts}</td><td>${t.Symbol}</td><td>${t.Strategy}</td><td class="${sc}">${t.Side}</td><td>${(+t.Qty).toFixed(6).replace(/\.?0+$/,'')}</td><td>$${(+t.Price).toFixed(2)}</td></tr>`;
+  }
+  h+='</tbody></table>';
+  w.innerHTML=h;
+}
+
+function renderPnL(pts){
+  if(!chart||!pts)return;
+  const labels=pts.map(p=>{const d=new Date(p.Time);return d.toISOString().slice(11,16)});
+  const data=pts.map(p=>p.PnLUSD);
+  chart.data.labels=labels;
+  chart.data.datasets[0].data=data;
+  const last=data[data.length-1]||0;
+  chart.data.datasets[0].borderColor=last>=0?'#00e676':'#ff4444';
+  chart.update();
+}
+
+function renderStrategy(stats){
+  const w=document.getElementById('strat-wrap');
+  if(!stats||!stats.length){w.innerHTML='<div class="empty">No data yet</div>';return;}
+  let h='<table><thead><tr><th>Strategy</th><th>Trades</th><th>Win%</th><th>Total P&L</th><th>Avg P&L</th></tr></thead><tbody>';
+  for(const s of stats){
+    h+=`<tr><td>${s.Strategy}</td><td>${s.Trades}</td><td>${pct(s.WinRate)}</td><td class="${cls(s.TotalPnL)}">${fmtPnl(s.TotalPnL)}</td><td class="${cls(s.AvgPnL)}">${fmtPnl(s.AvgPnL)}</td></tr>`;
+  }
+  h+='</tbody></table>';
+  w.innerHTML=h;
+}
+
+function renderSymbols(syms){
+  const g=document.getElementById('sym-grid');
+  if(!syms||!syms.length){g.innerHTML='<div class="empty">No data yet</div>';return;}
+  let h='';
+  for(const s of syms){
+    const mid=s.LastMid>0?'$'+(+s.LastMid).toFixed(2):'—';
+    const spread=s.LastBid>0?(+s.LastBid).toFixed(2)+' / '+(+s.LastAsk).toFixed(2):'no quotes';
+    const upd=s.LastUpdated?s.LastUpdated.replace('T',' ').slice(11,19):'—';
+    h+=`<div class="sym-card">
+      <div class="sym-name">${s.Symbol}</div>
+      <div class="sym-price">${mid}</div>
+      <div class="sym-spread">${spread}</div>
+      <div class="sym-stats">
+        <span class="sym-stat-lbl">Trades</span><span>${s.Trades}</span>
+        <span class="sym-stat-lbl">P&amp;L</span><span class="${cls(s.TotalPnL)}">${fmtPnl(s.TotalPnL)}</span>
+        <span class="sym-stat-lbl">Win%</span><span>${s.Trades>0?pct(s.WinRate):'—'}</span>
+        <span class="sym-stat-lbl">Quote</span><span style="font-size:10px;color:var(--dim)">${upd}</span>
+      </div>
+    </div>`;
+  }
+  g.innerHTML=h;
+}
+
+// ── Boot ──────────────────────────────────────────────────────────────────────
+initChart();
+refresh();
+setInterval(refresh,10000);
+</script>
+</body>
+</html>

@@ -1,0 +1,370 @@
+# algobot
+
+A modular algorithmic trading bot written in Go, connecting to the Alpaca Markets paper trading API.
+
+> **DISCLAIMER: This is a hobby/learning project. It is NOT financial advice. Past performance does not guarantee future results. Paper trading only. Use entirely at your own risk. The author accepts no liability for any financial losses.**
+
+---
+
+## Architecture
+
+```
+[Alpaca WebSocket] ──► PriceUpdate chan ──► [Strategy Engine] ──► Signal
+                                                                      │
+[Alpaca News API] ──► [Claude API] ──► SentimentScore ──► [Risk Manager] ──► Approve/Reject
+                                                                                    │
+                                                               [Alpaca Paper REST] ◄─┘
+                                                                        │
+                                                                    Order placed
+```
+
+| Package | Responsibility |
+|---|---|
+| `internal/feed` | WebSocket price stream (Alpaca IEX feed) |
+| `internal/strategy` | Moving Average Crossover signal engine |
+| `internal/risk` | Position limits and daily drawdown kill switch |
+| `internal/analysis` | AI news sentiment via Claude |
+| `internal/broker` | Paper order placement via Alpaca REST API |
+| `cmd/bot` | Entry point — wires everything together |
+
+---
+
+## Prerequisites
+
+- **Go 1.21+** — [download](https://go.dev/dl/)
+- **Alpaca Markets paper trading account** — free, US stocks
+- **Anthropic API key** — for AI news sentiment analysis
+
+---
+
+## Getting an Alpaca Paper Trading Account
+
+1. Go to [alpaca.markets](https://alpaca.markets) and click **Sign Up** (it is free).
+2. Verify your email and log in to the dashboard.
+3. In the top navigation, switch the environment selector from **Live** to **Paper**.
+4. Click **Your API Keys** (or navigate to **Paper Trading → API Keys**).
+5. Click **Generate New Key** and copy both the **API Key ID** and **Secret Key**.
+   Save these — the secret is only shown once.
+
+> Paper trading gives you $100,000 in simulated cash and uses real market data with no real money involved.
+
+---
+
+## Getting an Anthropic API Key
+
+1. Go to [console.anthropic.com](https://console.anthropic.com) and create an account.
+2. Navigate to **API Keys** in the left sidebar.
+3. Click **Create Key**, give it a name (e.g. `algobot`), and copy the key.
+
+> The bot uses `claude-sonnet-4-20250514` to analyse news headlines every 15 minutes.
+> Typical cost is a few tenths of a cent per call. Monitor your usage at the console.
+
+---
+
+## Setup
+
+```bash
+# 1. Clone the repository
+git clone <repo-url> algobot
+cd algobot
+
+# 2. Copy the environment template and fill in your keys
+cp .env.example .env
+# Edit .env with your favourite editor
+
+# 3. Install dependencies
+go mod tidy
+
+# 4. Build to confirm everything compiles
+go build ./...
+```
+
+---
+
+## Running
+
+```bash
+# Paper trading mode (normal)
+go run ./cmd/bot
+
+# Dry-run mode — strategy and risk logic run, but no orders are placed
+go run ./cmd/bot --dry-run
+
+# Or run the compiled binary
+./bot
+./bot --dry-run
+```
+
+Press **Ctrl+C** at any time for a graceful shutdown.
+
+---
+
+## Environment Variables
+
+Copy `.env.example` to `.env` and fill in the values below.
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `ALPACA_API_KEY` | Yes | — | Alpaca paper trading API key ID |
+| `ALPACA_API_SECRET` | Yes | — | Alpaca paper trading API secret key |
+| `ALPACA_PAPER` | Yes | — | Must be exactly `true` — live trading is blocked |
+| `ANTHROPIC_API_KEY` | Yes | — | Anthropic Claude API key |
+| `TRADE_SYMBOLS` | No | `AAPL` | Comma-separated list of US stock tickers to trade simultaneously (e.g. `AAPL,MSFT,TSLA`) |
+| `TRADE_SYMBOL` | No | `AAPL` | Fallback single-symbol setting — used only when `TRADE_SYMBOLS` is not set |
+| `CRYPTO_SYMBOLS` | No | _(empty)_ | Comma-separated crypto pairs in Alpaca format (e.g. `BTC/USD,ETH/USD,SOL/USD`). Leave empty or unset to disable crypto trading. |
+| `MA_FAST_PERIOD` | No | `9` | Number of prices for the fast moving average |
+| `MA_SLOW_PERIOD` | No | `21` | Number of prices for the slow moving average |
+| `MAX_POSITION_USD` | No | `500` | Maximum notional position per symbol in USD |
+| `MAX_TOTAL_EXPOSURE_USD` | No | `2000` | Total USD cap across all open positions combined |
+| `MAX_DAILY_DRAWDOWN_USD` | No | `100` | Daily loss limit in USD before the kill switch fires |
+| `NEWS_INTERVAL_MINUTES` | No | `15` | How often (in minutes) to fetch news and call Claude |
+
+---
+
+## Log Format
+
+All log lines follow this format for easy parsing or `grep`:
+
+```
+[<RFC3339 UTC timestamp>] [<COMPONENT>] <message>
+```
+
+| Prefix | Meaning | Example |
+|---|---|---|
+| `[INIT]` | Startup and shutdown events | `starting algobot \| symbol=AAPL fast=9 slow=21` |
+| `[FEED]` | Live price tick received | `AAPL bid=189.42 ask=189.44` |
+| `[STRATEGY]` | Signal generated by MA Crossover | `AAPL BUY fastMA=189.45 slowMA=189.28 (golden cross)` |
+| `[RISK]` | Risk manager decision | `AAPL BUY approved notional=$189.44` or `rejected: kill switch active` |
+| `[ORDER]` | Order placed with Alpaca | `AAPL BUY 1 @ $189.44 orderId=abc123` |
+| `[DRY-RUN]` | What would have been ordered (dry-run mode only) | `Would have placed: AAPL BUY 1 @ $189.44` |
+| `[AI]` | Claude sentiment analysis result | `AAPL score=+0.12 action=proceed "Earnings in line with estimates"` |
+
+### Example session output
+
+```
+[2026-03-14T10:30:00Z] [INIT]     starting algobot | symbol=AAPL fast=9 slow=21 maxPos=$500 maxDD=$100
+[2026-03-14T10:30:00Z] [INIT]     DRY-RUN mode enabled — no orders will be placed
+[2026-03-14T10:30:01Z] [FEED]     AAPL bid=189.42 ask=189.44
+[2026-03-14T10:30:01Z] [STRATEGY] AAPL warming up (1/21 prices collected)
+...
+[2026-03-14T10:32:15Z] [STRATEGY] AAPL BUY fastMA=189.45 slowMA=189.28 (golden cross)
+[2026-03-14T10:32:15Z] [RISK]     AAPL BUY approved notional=$189.44
+[2026-03-14T10:32:15Z] [DRY-RUN]  Would have placed: AAPL BUY 1 @ $189.44
+[2026-03-14T10:47:01Z] [AI]       AAPL score=+0.12 action=proceed "Earnings in line with estimates"
+[2026-03-14T11:02:15Z] [RISK]     AAPL SELL rejected: kill switch active (daily drawdown exceeded)
+```
+
+---
+
+## How It Works
+
+### Moving Average Crossover
+
+The strategy maintains a rolling window of the last `MA_SLOW_PERIOD` mid-prices.
+
+- **Golden cross**: fast MA crosses _above_ slow MA → **BUY** signal
+- **Death cross**: fast MA crosses _below_ slow MA → **SELL** signal
+- Otherwise → **HOLD**
+
+The bot requires `MA_SLOW_PERIOD` price ticks before generating any signals (the "warming up" phase).
+
+### Risk Manager
+
+Before any order is placed, the risk manager checks in order:
+
+1. **Kill switch**: if already triggered, all orders are rejected immediately.
+2. **Total exposure cap** (`MAX_TOTAL_EXPOSURE_USD`): sum of all open positions across all symbols cannot exceed this value.
+3. **Per-symbol position limit** (`MAX_POSITION_USD`): each symbol's notional exposure is capped independently.
+4. **Kill switch trigger** (`MAX_DAILY_DRAWDOWN_USD`): if aggregate unrealized P&L falls below the negative of this value, the kill switch activates and all subsequent orders are rejected for the rest of the session.
+
+### AI News Sentiment
+
+Every `NEWS_INTERVAL_MINUTES`, the bot:
+
+1. Fetches the 10 most recent headlines for the traded symbol from the Alpaca News API.
+2. Sends them to Claude for sentiment analysis.
+3. Caches the result.
+
+The trading loop reads the cached sentiment (non-blocking). The three possible actions are:
+
+| Action | Effect |
+|---|---|
+| `proceed` | Trading continues normally |
+| `pause` | Price ticks are skipped; no orders are placed until next sentiment update |
+| `exit` | Bot triggers an emergency shutdown (context cancelled, process exits) |
+
+---
+
+## Crypto Trading
+
+Set `CRYPTO_SYMBOLS=BTC/USD,ETH/USD,SOL/USD` (or any Alpaca-supported crypto pairs) to enable a second, parallel feed alongside the equity feed.
+
+**Key differences from equities:**
+
+| | Equities | Crypto |
+|---|---|---|
+| Market hours | 9:30–16:00 ET Mon–Fri | 24/7 |
+| WebSocket endpoint | `v2/iex` | `v1beta3/crypto/us` |
+| Symbol format | `AAPL`, `MSFT` | `BTC/USD`, `ETH/USD` |
+| Order time-in-force | `Day` (expires at close) | `GTC` (good till cancelled) |
+| Position sizing | Whole shares | Fractional (6 decimal places) |
+
+Both feeds run in parallel goroutines and route through the same strategy, risk, and sentiment pipeline. Setting `CRYPTO_SYMBOLS=` (empty) or leaving it unset disables the crypto feed entirely with no errors.
+
+---
+
+## Customisation
+
+- **Multiple equity symbols**: set `TRADE_SYMBOLS=AAPL,MSFT,TSLA` (comma-separated, no spaces). Each symbol gets its own independent MA state, sentiment check, and per-symbol risk tracking.
+- **Single equity symbol**: set only `TRADE_SYMBOL=MSFT` (or any liquid US equity), leaving `TRADE_SYMBOLS` unset.
+- **Crypto trading**: set `CRYPTO_SYMBOLS=BTC/USD,ETH/USD,SOL/USD`. Leave empty to disable.
+- **Increase risk limits**: raise `MAX_POSITION_USD` and/or `MAX_TOTAL_EXPOSURE_USD`
+- **More frequent AI checks**: reduce `NEWS_INTERVAL_MINUTES` (minimum sensible value: `5`)
+
+**MA period guidance:**
+- **Crypto (tick data, 24/7):** `MA_FAST_PERIOD=20`, `MA_SLOW_PERIOD=50` recommended. Lower values cause excessive whipsaw signals on noisy tick streams.
+- **Equities (market hours):** `MA_FAST_PERIOD=9`, `MA_SLOW_PERIOD=21` works well. More ticks per session means less per-tick noise.
+
+**`MIN_MA_GAP_PCT`** (default `0.001`): Crossovers are suppressed unless fast and slow MA are separated by at least this fraction of the current price. At `0.001` (0.1%), BTC at $71k requires a $71 gap before a signal fires — wider than the typical bid-ask spread. Set to `0` to disable. Recommended `0.001` for crypto tick data; can be set to `0` for equity daily bars where noise is lower.
+
+---
+
+## Strategy Reference
+
+Each symbol runs **three strategies simultaneously** in priority order. On every tick all three receive the price (to keep their state current), then the first BUY or SELL in priority order is acted on for that tick.
+
+**Priority: EMA_ATR → RSI → MA_CROSSOVER**
+
+---
+
+### 1. EMA_ATR (highest priority)
+
+An EMA crossover gated by an ATR volatility filter. Only fires when the EMA gap is large enough relative to recent volatility to overcome the bid-ask spread.
+
+| Parameter | Env var | Default | Notes |
+|---|---|---|---|
+| Fast EMA period | `EMA_FAST_PERIOD` | `12` | |
+| Slow EMA period | `EMA_SLOW_PERIOD` | `26` | Must be > fast |
+| ATR period | `EMA_ATR_PERIOD` | `14` | Rolling window for volatility |
+| ATR multiplier | `EMA_ATR_MULTIPLIER` | `1.5` | Gap must exceed `mult × ATR` |
+
+**Signals:** golden cross (fast EMA crosses above slow) → BUY; death cross → SELL; only emits when `|fastEMA − slowEMA| > atrMultiplier × ATR`.
+
+**Best for:** trending markets where price momentum is strong relative to noise. The ATR gate prevents signals during quiet, sideways conditions where spread costs dominate.
+
+---
+
+### 2. RSI (second priority)
+
+Relative Strength Index — a mean-reversion strategy. Buys oversold assets, sells overbought ones.
+
+| Parameter | Env var | Default | Notes |
+|---|---|---|---|
+| Period | `RSI_PERIOD` | `14` | Number of price-change intervals |
+| Oversold threshold | `RSI_OVERSOLD` | `30` | BUY when RSI crosses below |
+| Overbought threshold | `RSI_OVERBOUGHT` | `70` | SELL when RSI crosses above |
+
+**Signals:** BUY when RSI transitions below oversold (e.g. 31 → 29); SELL when RSI transitions above overbought (e.g. 69 → 71).
+
+**Best for:** ranging/sideways markets. Complements EMA_ATR — one is trend-following, the other is mean-reverting. On a strong trend day, RSI will be suppressed by cooldowns; during a range-bound day, EMA_ATR will be suppressed by the ATR gate.
+
+---
+
+### 3. MA_CROSSOVER (fallback)
+
+Simple moving average crossover — the original strategy. Useful as a baseline and fallback when the higher-priority strategies are in cooldown.
+
+| Parameter | Env var | Default | Notes |
+|---|---|---|---|
+| Fast period | `MA_FAST_PERIOD` | `20` | |
+| Slow period | `MA_SLOW_PERIOD` | `50` | Must be > fast |
+| Min gap | `MIN_MA_GAP_PCT` | `0.001` | 0.1% of price — suppresses noise crossovers |
+
+**Signals:** golden cross → BUY; death cross → SELL; suppressed when MA separation is below `MIN_MA_GAP_PCT` of price.
+
+**MA period guidance:**
+- **Crypto tick data:** `MA_FAST_PERIOD=20`, `MA_SLOW_PERIOD=50` recommended — lower values produce excessive whipsaw.
+- **Equities (market hours):** `MA_FAST_PERIOD=9`, `MA_SLOW_PERIOD=21` works well.
+
+---
+
+### Common behaviour across all strategies
+
+- **30-second cooldown:** a BUY or SELL signal cannot repeat within 30 seconds of the previous signal of the same type. Prevents order storms on noisy tick data.
+- **Warming-up period:** each strategy requires its own window of prices before generating signals. During warmup, price ticks still update internal state silently.
+- **Post-reconnect suppression:** after a WebSocket reconnect, the first 5 ticks per symbol are consumed by MA state but do not trigger orders — prevents false crossovers from stale buffers.
+
+---
+
+## Dashboard
+
+Run the bot normally in one terminal:
+
+```bash
+go run ./cmd/bot
+```
+
+Run the dashboard in a second terminal:
+
+```bash
+go run ./cmd/dashboard
+```
+
+Then open **http://localhost:8080** in your browser.
+
+The dashboard reads from `data/algobot.db` which the bot writes to automatically on first run. Both processes can run simultaneously — the dashboard auto-refreshes every 10 seconds.
+
+**What the dashboard shows:**
+- Total P&L, win rate, best/worst trade, most active symbol and strategy
+- Cumulative P&L line chart (Chart.js)
+- Recent trades table (BUY/SELL with strategy, qty, price)
+- Per-strategy breakdown (trade count, win rate, total P&L, avg P&L)
+- Per-symbol cards with live bid/ask from the last feed snapshot
+
+**CSV export** — click the Export button in the dashboard footer, or:
+
+```bash
+curl http://localhost:8080/api/export > trades.csv
+```
+
+**Dashboard flags:**
+
+| Flag | Default | Description |
+|---|---|---|
+| `--addr` | `:8080` | HTTP listen address |
+| `--db` | `data/algobot.db` | Path to the SQLite database |
+
+---
+
+## Resetting for a new session
+
+To clear all trade history and start fresh (e.g. new paper account):
+
+```bash
+go run ./cmd/resetdb
+```
+
+This deletes `data/algobot.db` entirely. A new database is created automatically when you next run the bot.
+
+> **WARNING:** this is irreversible. Export a CSV first if you want to keep the data:
+>
+> ```bash
+> curl http://localhost:8080/api/export > trades_backup.csv
+> ```
+
+---
+
+## Known Limitations
+
+- **Equity market hours only** — the Alpaca IEX feed sends quotes during US market hours (9:30–16:00 ET Monday–Friday). Crypto quotes are 24/7. Outside equity market hours the equity feed will wait silently for data while the crypto feed continues.
+- **Per-symbol position limits** — `MAX_POSITION_USD` applies independently per symbol; aggregate exposure across all symbols is capped separately by `MAX_TOTAL_EXPOSURE_USD`.
+- **Partial persistence** — executed orders and closed position P&L are stored in `data/algobot.db`. Risk state (kill switch, unrealised P&L), open positions, and strategy indicator state are in-memory only and reset on restart.
+- **No backtesting** — see the `TODO` in `internal/strategy/ma_crossover.go` for where to wire in historical data replay.
+- **Equity order sizing** — quantity is `floor(MAX_POSITION_USD / price)`, always 1 share for stocks above $500. Crypto uses fractional quantities (6 decimal places).
+- **Warming-up period** — each symbol independently requires `MA_SLOW_PERIOD` price ticks before generating signals. With multiple symbols, different symbols will become ready at different times.
+
+---
+
+## License
+
+MIT — see LICENSE file.
